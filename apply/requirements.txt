@@ -1,0 +1,3 @@
+aihawk @ https://github.com/feder-cr/Jobs_Applier_AI_Agent/archive/3cccf37c1a0567091d360b76e0c46366bc71e8e7.tar.gz
+fastapi>=0.115  # unpinned: aihawk (via mcp) needs a newer starlette than 0.115.6 allows
+uvicorn[standard]>=0.34

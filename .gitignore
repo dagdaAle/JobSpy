@@ -13,6 +13,7 @@ node_modules/
 
 # Local CV (personal data) — never commit
 webapp/cv/*.pdf
+apply/answers.yaml
 *.db
 
 # graphify knowledge graph output (local)

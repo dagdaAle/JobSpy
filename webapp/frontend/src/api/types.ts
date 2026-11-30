@@ -356,3 +356,18 @@ export interface CvPdfCheck {
   warnings: string[];
   scope: string;
 }
+
+export interface AutoApplyRun {
+  run_id: string;
+  job_id: string;
+  status: "running" | "submitted" | "unconfirmed" | "refused" | "blocked" | "failed";
+  dry_run: boolean;
+  summary: string;
+  reason: string;
+  steps: number;
+  started_at: string;
+  ended_at: string | null;
+  proof_url: string;
+  evidence: string;
+  vnc_url: string;
+}

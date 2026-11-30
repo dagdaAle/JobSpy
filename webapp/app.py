@@ -28,8 +28,10 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 import pandas as pd
+import requests
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -906,6 +908,114 @@ def save_application(req: ApplicationRequest) -> dict[str, Any]:
     except KeyError:
         raise HTTPException(status_code=404, detail="Offerta non trovata")
     return {"ok": True}
+
+
+# --------------------------------------------------------------------------- #
+# Auto-apply: the apply/ worker fills the ATS form; JobSpy keeps the record.   #
+# --------------------------------------------------------------------------- #
+_AGGREGATORS = ("linkedin.", "indeed.", "glassdoor.", "google.")
+_AUTO_RUNS: dict[str, str] = {}  # job_url -> latest run_id (lost on restart: the history keeps the outcome)
+_AUTO_POLL_S = 10
+_AUTO_POLL_MAX = 270  # ~45 minutes
+
+
+class AutoApplyRequest(BaseModel):
+    job_url: str = Field(..., min_length=1)
+    dry_run: bool = True
+
+
+def _worker_url() -> str:
+    return os.environ.get("APPLY_WORKER_URL", "http://jobspy-apply:8001").rstrip("/")
+
+
+def _auto_note(job_url: str, text: str) -> None:
+    if job_url not in storage.get_applications():
+        storage.set_application(job_url, "to_apply")
+    storage.add_application_note(job_url, text, datetime.date.today().isoformat())
+
+
+def _auto_poll(job_url: str, run_id: str, dry_run: bool) -> None:
+    run: dict[str, Any] = {"status": "running"}
+    for _ in range(_AUTO_POLL_MAX):
+        time.sleep(_AUTO_POLL_S)
+        try:
+            resp = requests.get(f"{_worker_url()}/apply/{run_id}", timeout=10)
+        except requests.RequestException:
+            continue
+        if resp.status_code == 404:
+            run = {"status": "failed", "summary": "", "reason": "run lost (worker restarted)"}
+            break
+        if resp.ok:
+            run = resp.json()
+            if run["status"] != "running":
+                break
+    else:
+        run = {"status": "failed", "summary": "", "reason": "timeout"}
+    summary = (run.get("summary") or "")[:500]
+    reason = f" ({run['reason']})" if run.get("reason") else ""
+    _auto_note(job_url, f"auto_apply {run['status']}{reason}" + (f": {summary}" if summary else ""))
+    if run["status"] == "submitted" and not dry_run:
+        current = storage.get_applications()[job_url]
+        storage.set_application(job_url, "applied", applied_on=datetime.date.today().isoformat(),
+                                **{k: current[k] for k in ("notes", "next_step", "follow_up_on", "cv_label",
+                                                           "contact", "cv_id")})
+
+
+@app.post("/applications/auto", status_code=202)
+def start_auto_apply(req: AutoApplyRequest) -> dict[str, Any]:
+    job = storage.get_job(req.job_url)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Offerta non trovata")
+    target = job.get("job_url_direct") or job["job_url"]
+    parts = urlsplit(target)
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or any(a in host for a in _AGGREGATORS):
+        raise HTTPException(status_code=422, detail="Serve l'indirizzo diretto dell'ATS dell'azienda, "
+                                                    "non quello di LinkedIn, Indeed, Glassdoor o Google.")
+    body = {"job_id": req.job_url, "url": target, "title": job.get("title") or "",
+            "company": job.get("company") or "", "location": job.get("location") or "",
+            "description": job.get("description") or "", "dry_run": req.dry_run}
+    try:
+        resp = requests.post(f"{_worker_url()}/apply", json=body, timeout=10)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=503, detail="Servizio di candidatura automatica non raggiungibile") from exc
+    if resp.status_code == 409:
+        raise HTTPException(status_code=409, detail="Una candidatura automatica è già in corso: riprova dopo.")
+    if not resp.ok:
+        raise HTTPException(status_code=502, detail=f"Errore del servizio di candidatura: {resp.status_code}")
+    run_id = resp.json()["run_id"]
+    _AUTO_RUNS[req.job_url] = run_id
+    _auto_note(req.job_url, f"auto_apply started ({'dry run' if req.dry_run else 'real'})")
+    threading.Thread(target=_auto_poll, args=(req.job_url, run_id, req.dry_run), daemon=True).start()
+    return {"run_id": run_id, "status": "running"}
+
+
+def _auto_run_id(url: str) -> str:
+    if url not in _AUTO_RUNS:
+        raise HTTPException(status_code=404, detail="Nessuna candidatura automatica per questa offerta")
+    return _AUTO_RUNS[url]
+
+
+@app.get("/applications/auto")
+def get_auto_apply(url: str) -> dict[str, Any]:
+    try:
+        resp = requests.get(f"{_worker_url()}/apply/{_auto_run_id(url)}", timeout=10)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=503, detail="Servizio di candidatura automatica non raggiungibile") from exc
+    if not resp.ok:
+        raise HTTPException(status_code=resp.status_code, detail="Esecuzione non trovata sul servizio")
+    return {**resp.json(), "vnc_url": os.environ.get("APPLY_VNC_URL", "")}
+
+
+@app.get("/applications/auto/proof")
+def get_auto_apply_proof(url: str) -> Response:
+    try:
+        resp = requests.get(f"{_worker_url()}/proofs/{_auto_run_id(url)}.png", timeout=10)
+    except requests.RequestException as exc:
+        raise HTTPException(status_code=503, detail="Servizio di candidatura automatica non raggiungibile") from exc
+    if not resp.ok:
+        raise HTTPException(status_code=404, detail="Nessuno screenshot per questa esecuzione")
+    return Response(content=resp.content, media_type="image/png")
 
 
 @app.post("/jobs/analyze")
