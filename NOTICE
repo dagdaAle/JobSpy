@@ -6,3 +6,7 @@ This product includes software adapted from Resume-Matcher
 Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
 Adapted parts: webapp/cv_match.py (keyword matching, ATS-style score,
 fact check of rewrites, keyword extraction and truthfulness prompts).
+
+This product includes software adapted from AIHawk
+(https://github.com/feder-cr/Jobs_Applier_AI_Agent), licensed under the MIT License.
+Adapted parts: webapp/ats_liveness.py (per-vendor signals that an ATS posting has closed).

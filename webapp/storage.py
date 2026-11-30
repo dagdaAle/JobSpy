@@ -730,14 +730,37 @@ def set_source_closed(job_url: str, closed_at: str | None, source: str = "freehi
         )
         if not closed_at:
             return False
-        cur = conn.execute(
-            """UPDATE jobs SET archived_at = ?, archive_reason = 'closed_at_source'
-               WHERE job_url = ? AND archived_at IS NULL
+        return _archive_closed_conn(conn, job_url, now)
+
+
+def _archive_closed_conn(conn: sqlite3.Connection, job_url: str, now: str) -> bool:
+    """Archive a job closed at its source, unless it has a verdict or an application."""
+    cur = conn.execute(
+        """UPDATE jobs SET archived_at = ?, archive_reason = 'closed_at_source'
+           WHERE job_url = ? AND archived_at IS NULL
+             AND job_url NOT IN (SELECT job_url FROM feedback)
+             AND job_url NOT IN (SELECT job_url FROM applications)""",
+        (now, job_url),
+    )
+    return cur.rowcount > 0
+
+
+def ats_jobs_to_check() -> list[dict[str, Any]]:
+    """Jobs in the feed that a closure would archive: no verdict, no application.
+    The caller keeps those whose posting address is on a known ATS."""
+    with _lock, _connect() as conn:
+        rows = conn.execute(
+            """SELECT job_url, job_url_direct FROM jobs
+               WHERE archived_at IS NULL
                  AND job_url NOT IN (SELECT job_url FROM feedback)
-                 AND job_url NOT IN (SELECT job_url FROM applications)""",
-            (now, job_url),
-        )
-        return cur.rowcount > 0
+                 AND job_url NOT IN (SELECT job_url FROM applications)"""
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def archive_closed_at_source(job_url: str) -> bool:
+    with _lock, _connect() as conn:
+        return _archive_closed_conn(conn, job_url, _now())
 
 
 def get_all_jobs(include_archived: bool = False, archived_only: bool = False) -> list[dict[str, Any]]:

@@ -58,6 +58,7 @@ from jobspy.presets import (
 )
 
 import analyzer
+import ats_liveness
 import channel_filters
 import cv_match
 import cv_render
@@ -470,6 +471,7 @@ def _refresh_all_channels() -> None:
             print("[scheduler] channel %s failed:" % channel.get("id"), flush=True)
             traceback.print_exc()
     _check_source_closures(trigger="scheduler")
+    _check_ats_closures(trigger="scheduler")
     _kick_analysis(trigger="scheduler")
     _archive_stale(trigger="scheduler")
     _refresh_areas(trigger="scheduler")
@@ -523,6 +525,29 @@ def _check_source_closures(trigger: str = "manual", client: FreehireClient | Non
         "duration_ms": int((time.monotonic() - t0) * 1000),
     })
     print("[scheduler] %d jobs closed at the source archived (%s)" % (archived, trigger), flush=True)
+    return archived
+
+
+def _check_ats_closures(trigger: str = "manual", session: requests.Session | None = None) -> int:
+    """Ask the ATS behind each job without a verdict or application whether the
+    posting closed (ats_liveness); archive the clearly closed ones."""
+    jobs = []
+    for job in storage.ats_jobs_to_check():
+        url = job["job_url_direct"] or job["job_url"]
+        if ats_liveness.plan(url):
+            jobs.append((job["job_url"], url))
+    if not jobs:
+        return 0
+    log_id = storage.start_log({"kind": "archive", "trigger": "ats_closed", "found": len(jobs)})
+    t0 = time.monotonic()
+    archived = 0
+    # shortcut: one request at a time, at most 8 s each; parallelize per host if the feed grows past a few hundred ATS jobs.
+    http = session or requests.Session()
+    for job_url, url in jobs:
+        if ats_liveness.verdict(url, http) == ats_liveness.CLOSED:
+            archived += storage.archive_closed_at_source(job_url)
+    storage.finish_log(log_id, {"status": "ok", "removed": archived, "duration_ms": int((time.monotonic() - t0) * 1000)})
+    print("[scheduler] %d ATS jobs closed at the source archived (%s)" % (archived, trigger), flush=True)
     return archived
 
 
