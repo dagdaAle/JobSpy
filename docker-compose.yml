@@ -14,6 +14,8 @@ services:
     environment:
       # Local timezone so the scheduler's daily 09:00 refresh means 09:00 Italian time.
       - TZ=Europe/Rome
+      # Auto-apply worker (internal network only).
+      - APPLY_WORKER_URL=http://jobspy-apply:8001
     volumes:
       # Persist likes/dislikes + analysis DB across container restarts.
       - feedback-data:/data
@@ -21,5 +23,26 @@ services:
       - ./webapp/cv/cv.pdf:/data/cv.pdf:ro
     restart: unless-stopped
 
+  # Fills ATS forms with an LLM driving Firefox (docs/auto-apply.md). Watch it on noVNC at :6080.
+  jobspy-apply:
+    build: apply
+    platform: linux/amd64
+    image: jobspy-apply:latest
+    container_name: jobspy-apply
+    env_file:
+      - .env
+    environment:
+      - TZ=Europe/Rome
+    ports:
+      # noVNC only; the worker API (8001) stays on the compose network.
+      - "6080:6080"
+    shm_size: 1gb
+    volumes:
+      - apply-data:/data/apply
+      - ./webapp/cv/cv.pdf:/data/cv.pdf:ro
+      - ./apply/answers.yaml:/data/apply/answers.yaml:ro
+    restart: unless-stopped
+
 volumes:
   feedback-data:
+  apply-data:

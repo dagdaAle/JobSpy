@@ -1,6 +1,7 @@
 import type {
   Application,
   ApplicationEvent,
+  AutoApplyRun,
   ManualApplication,
   AnalyticsResponse,
   ChannelRequest,
@@ -69,6 +70,9 @@ export const api = {
   createManualApplication: (body: ManualApplication) => req<{ ok: boolean; job_url: string }>("/applications/manual", { method: "POST", body: JSON.stringify(body) }),
   applicationHistory: (url: string) => req<{ events: ApplicationEvent[] }>(`/applications/history?url=${encodeURIComponent(url)}`),
   addApplicationNote: (body: { job_url: string; text: string; occurred_on: string }) => req<{ ok: boolean }>("/applications/notes", { method: "POST", body: JSON.stringify(body) }),
+  startAutoApply: (body: { job_url: string; dry_run: boolean }) => req<{ run_id: string; status: string }>("/applications/auto", { method: "POST", body: JSON.stringify(body) }),
+  autoApply: (url: string) => req<AutoApplyRun>(`/applications/auto?url=${encodeURIComponent(url)}`),
+  autoApplyProofUrl: (url: string) => `/applications/auto/proof?url=${encodeURIComponent(url)}`,
   analyzeJob: (url: string) => req<{ ok: boolean }>(`/jobs/analyze?url=${encodeURIComponent(url)}`, { method: "POST" }),
   freehireCompanies: (q: string) => req<{ companies: FreehireCompany[] }>(`/freehire/companies?q=${encodeURIComponent(q)}`),
   freehireSearch: (p: { q: string; location: string; remote: boolean; days: number }) =>

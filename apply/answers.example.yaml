@@ -1,0 +1,14 @@
+# Copy to apply/answers.yaml (git-ignored) and fill in your own values.
+# This is free text the model reads while filling a form: keys are a convention, not a schema.
+# Add any line you want it to know (e.g. "relocation: no", "languages: Italian native, English C1").
+email: mario.rossi@example.com
+phone: "+39 333 000 0000"
+city: Verona
+country: Italy
+linkedin: https://www.linkedin.com/in/example
+github: https://github.com/example
+salary_expectation: "40000 EUR gross per year"
+notice_period: "1 month"
+work_authorization: "EU citizen, no sponsorship needed"
+# Used when a site (Workday, iCIMS, ...) needs a candidate account: pick one used nowhere else.
+account_password: "change-me-unique-password"

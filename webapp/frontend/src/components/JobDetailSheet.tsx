@@ -1,14 +1,14 @@
 import { ApplicationEditor } from "./ApplicationEditor";
 import { JobCvSection } from "./CvPage";
 import type { ReactNode } from "react";
-import { Bookmark, ChartColumn, CircleCheck, CircleHelp, CircleX, ExternalLink, List, Sparkles, Undo2, Wallet, X } from "lucide-react";
+import { Bookmark, Bot, ChartColumn, CircleCheck, CircleHelp, CircleX, ExternalLink, List, Sparkles, Undo2, Wallet, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { Analysis, Job } from "../api/types";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "../api/client";
 import { useJobDetail } from "../hooks";
@@ -158,6 +158,7 @@ function Body({
           {job.source && <SourceSection job={job} />}
 
           <ApplicationEditor key={job.job_url} jobUrl={job.job_url} />
+          <AutoApplySection key={`auto-${job.job_url}`} jobUrl={job.job_url} />
           <JobCvSection key={`cv-${job.job_url}`} jobUrl={job.job_url} />
 
           <section className="space-y-2">
@@ -304,5 +305,56 @@ function SourceSection({ job }: { job: Job }) {
         </ul>
       )}
     </div>
+  );
+}
+
+const AUTO_STATUS: Record<string, string> = {
+  running: "In corso…",
+  submitted: "Inviata",
+  unconfirmed: "Inviata, conferma non vista",
+  refused: "Rifiutata dal sito",
+  blocked: "Bloccata",
+  failed: "Errore",
+};
+
+/** Auto-apply: the apply worker fills the company's ATS form; the user watches it on noVNC. */
+function AutoApplySection({ jobUrl }: { jobUrl: string }) {
+  const qc = useQueryClient();
+  const run = useQuery({
+    queryKey: ["auto-apply", jobUrl],
+    queryFn: () => api.autoApply(jobUrl),
+    retry: false,
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 5000 : false),
+  });
+  const r = run.data;
+  const running = r?.status === "running";
+  const start = (dry_run: boolean) => {
+    if (!dry_run && !window.confirm("La candidatura verrà inviata davvero all’azienda, con i tuoi dati. Procedere?")) return;
+    api.startAutoApply({ job_url: jobUrl, dry_run })
+      .then(() => { toast.success(dry_run ? "Prova avviata" : "Candidatura avviata"); qc.invalidateQueries({ queryKey: ["auto-apply", jobUrl] }); })
+      .catch((e: Error) => toast.error(e.message));
+  };
+  return (
+    <section className="space-y-2">
+      <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Candidatura automatica</h3>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={running} onClick={() => start(true)}><Bot /> Prova (non invia)</Button>
+        <Button size="sm" variant="destructive" disabled={running} onClick={() => start(false)}>Invia davvero</Button>
+      </div>
+      {r && (
+        <div className="space-y-2 rounded-lg border bg-card px-4 py-3 text-[13px]">
+          <p className="font-semibold">
+            {AUTO_STATUS[r.status] ?? r.status}{r.dry_run ? " · prova" : ""}{r.reason ? ` (${r.reason})` : ""}
+          </p>
+          {r.summary && <p className="whitespace-pre-line text-muted-foreground">{r.summary}</p>}
+          {running && r.vnc_url && (
+            <a className="inline-flex items-center gap-1 underline" href={r.vnc_url} target="_blank" rel="noreferrer">Guarda il browser <ExternalLink className="size-3.5" /></a>
+          )}
+          {!running && r.proof_url && (
+            <img src={`${api.autoApplyProofUrl(jobUrl)}&run=${r.run_id}`} alt="Screenshot finale del modulo" className="w-full rounded border" />
+          )}
+        </div>
+      )}
+    </section>
   );
 }
